@@ -70,6 +70,7 @@ exports.getAllWhatsAppOrders = async (req, res) => {
         const name = o.customer?.name?.toLowerCase() || "";
         const mobile = o.customer?.mobileNumber || "";
         const wa = o.customer?.whatsappNumber || "";
+        const alt = o.customer?.altPhone || "";
         const addr = o.customer?.address?.fullAddress?.toLowerCase() || "";
         const oId = o.orderId?.toLowerCase() || "";
         const inv = o.invoiceNumber?.toLowerCase() || "";
@@ -79,6 +80,7 @@ exports.getAllWhatsAppOrders = async (req, res) => {
           name.includes(q) ||
           mobile.includes(q) ||
           wa.includes(q) ||
+          alt.includes(q) ||
           addr.includes(q) ||
           oId.includes(q) ||
           inv.includes(q) ||
@@ -147,8 +149,9 @@ exports.createWhatsAppOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: "Customer name is required" });
     }
 
-    const cleanMobile = sanitizePhone(customer.mobileNumber);
     const cleanWhatsApp = sanitizePhone(customer.whatsappNumber || customer.mobileNumber);
+    const cleanMobile = sanitizePhone(customer.mobileNumber || customer.whatsappNumber);
+    const cleanAltPhone = sanitizePhone(customer.altPhone);
 
     if (!cleanMobile || cleanMobile.length !== 10) {
       return res.status(400).json({ success: false, message: "A valid 10-digit mobile number is required" });
@@ -224,6 +227,7 @@ exports.createWhatsAppOrder = async (req, res) => {
         name: customer.name.trim(),
         mobileNumber: cleanMobile,
         whatsappNumber: cleanWhatsApp,
+        altPhone: cleanAltPhone,
         email: customer.email ? customer.email.trim() : "",
         address: {
           door: customer.address?.door || "",
@@ -300,6 +304,7 @@ exports.updateWhatsAppOrder = async (req, res) => {
       if (customer.name) existingOrder.customer.name = customer.name.trim();
       if (customer.mobileNumber) existingOrder.customer.mobileNumber = sanitizePhone(customer.mobileNumber);
       if (customer.whatsappNumber) existingOrder.customer.whatsappNumber = sanitizePhone(customer.whatsappNumber);
+      if (customer.altPhone !== undefined) existingOrder.customer.altPhone = sanitizePhone(customer.altPhone);
       if (customer.email !== undefined) existingOrder.customer.email = customer.email ? customer.email.trim() : "";
 
       const fullAddress =

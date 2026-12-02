@@ -35,6 +35,11 @@ const whatsappOrderSchema = new mongoose.Schema(
         required: [true, "WhatsApp number is required"],
         trim: true
       },
+      altPhone: {
+        type: String,
+        trim: true,
+        default: ""
+      },
       email: {
         type: String,
         trim: true,

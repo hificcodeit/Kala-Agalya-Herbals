@@ -54,6 +54,7 @@ export default function AdminWhatsAppOrders() {
     customerName: "",
     mobileNumber: "",
     whatsappNumber: "",
+    altPhone: "",
     email: "",
     address: "",
     door: "",
@@ -213,6 +214,7 @@ export default function AdminWhatsAppOrders() {
       customerName: "",
       mobileNumber: "",
       whatsappNumber: "",
+      altPhone: "",
       email: "",
       address: "",
       door: "",
@@ -256,6 +258,13 @@ export default function AdminWhatsAppOrders() {
       customerName: order.customer?.name || "",
       mobileNumber: order.customer?.mobileNumber || "",
       whatsappNumber: order.customer?.whatsappNumber || order.customer?.mobileNumber || "",
+      altPhone:
+        order.customer?.altPhone ||
+        (order.customer?.mobileNumber &&
+        order.customer?.whatsappNumber &&
+        order.customer.mobileNumber !== order.customer.whatsappNumber
+          ? order.customer.mobileNumber
+          : ""),
       email: order.customer?.email || "",
       address: fullAddr,
       door: addr.door || "",
@@ -407,15 +416,16 @@ export default function AdminWhatsAppOrders() {
       return;
     }
 
-    const cleanMobile = clean10Digits(formData.mobileNumber);
-    if (!cleanMobile || cleanMobile.length !== 10) {
-      addToast("Valid 10-digit mobile number is required", "error");
-      return;
-    }
-
     const cleanWhatsApp = clean10Digits(formData.whatsappNumber || formData.mobileNumber);
     if (!cleanWhatsApp || cleanWhatsApp.length !== 10) {
       addToast("Valid 10-digit WhatsApp number is required", "error");
+      return;
+    }
+
+    const rawAlt = String(formData.altPhone || "").trim();
+    const cleanAlt = clean10Digits(rawAlt);
+    if (rawAlt && cleanAlt.length !== 10) {
+      addToast("Alternate mobile number must be 10 digits", "error");
       return;
     }
 
@@ -445,8 +455,9 @@ export default function AdminWhatsAppOrders() {
       const payload = {
         customer: {
           name: formData.customerName.trim(),
-          mobileNumber: cleanMobile,
+          mobileNumber: cleanWhatsApp,
           whatsappNumber: cleanWhatsApp,
+          altPhone: cleanAlt,
           email: formData.email.trim(),
           address: {
             door: formData.door,
@@ -1516,16 +1527,21 @@ export default function AdminWhatsAppOrders() {
                           )}
                         </td>
 
-                        {/* 3. Mobile & WhatsApp Numbers */}
+                        {/* 3. WhatsApp & Alternate Numbers */}
                         <td className="py-4 px-4 whitespace-nowrap font-mono text-[11px]">
-                          <div className="text-[#3a372e] font-semibold flex items-center gap-1.5">
-                            <span className="text-[#9A9690]">📞</span>
-                            <span>{order.customer?.mobileNumber || "—"}</span>
-                          </div>
-                          <div className="text-emerald-700 font-semibold flex items-center gap-1.5 mt-0.5">
+                          <div className="text-emerald-700 font-semibold flex items-center gap-1.5">
                             <span className="text-emerald-600">💬</span>
                             <span>{order.customer?.whatsappNumber || order.customer?.mobileNumber || "—"}</span>
                           </div>
+                          {(order.customer?.altPhone ||
+                            (order.customer?.mobileNumber &&
+                              order.customer?.whatsappNumber &&
+                              order.customer.mobileNumber !== order.customer.whatsappNumber)) && (
+                            <div className="text-[#3a372e] font-semibold flex items-center gap-1.5 mt-0.5">
+                              <span className="text-[#9A9690]">📞</span>
+                              <span>{order.customer?.altPhone || order.customer?.mobileNumber}</span>
+                            </div>
+                          )}
                         </td>
 
                         {/* View Tab = "active" Columns */}
@@ -1865,33 +1881,7 @@ export default function AdminWhatsAppOrders() {
                       />
                     </div>
 
-                    {/* Mobile Number */}
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#6C685F] uppercase font-grotesk mb-1">
-                        Mobile Number * (10 Digits)
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={formData.mobileNumber}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFormData({
-                            ...formData,
-                            mobileNumber: val,
-                            // Auto-copy to WhatsApp Number if WhatsApp number is untouched or same
-                            whatsappNumber:
-                              formData.whatsappNumber === formData.mobileNumber || !formData.whatsappNumber
-                                ? val
-                                : formData.whatsappNumber
-                          });
-                        }}
-                        placeholder="9876543210"
-                        className="w-full px-3 py-2 text-xs bg-white border border-yellow-500/20 rounded-xl focus:outline-none focus:border-yellow-500 font-mono"
-                      />
-                    </div>
-
-                    {/* WhatsApp Number */}
+                    {/* WhatsApp Number (Primary) */}
                     <div>
                       <label className="block text-[11px] font-bold text-emerald-700 uppercase font-grotesk mb-1">
                         WhatsApp Number * (10 Digits)
@@ -1900,9 +1890,30 @@ export default function AdminWhatsAppOrders() {
                         type="tel"
                         required
                         value={formData.whatsappNumber}
-                        onChange={(e) => setFormData({ ...formData, whatsappNumber: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData({
+                            ...formData,
+                            whatsappNumber: val,
+                            mobileNumber: val
+                          });
+                        }}
                         placeholder="9876543210"
                         className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-xl focus:outline-none focus:border-emerald-500 font-mono"
+                      />
+                    </div>
+
+                    {/* Alternate Mobile Number (Optional) */}
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#6C685F] uppercase font-grotesk mb-1">
+                        Alternate Mobile Number (Optional)
+                      </label>
+                      <input
+                        type="tel"
+                        value={formData.altPhone}
+                        onChange={(e) => setFormData({ ...formData, altPhone: e.target.value })}
+                        placeholder="Optional 10-digit alt number"
+                        className="w-full px-3 py-2 text-xs bg-white border border-yellow-500/20 rounded-xl focus:outline-none focus:border-yellow-500 font-mono"
                       />
                     </div>
                   </div>
@@ -2235,13 +2246,20 @@ export default function AdminWhatsAppOrders() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-gray-500 font-bold uppercase font-grotesk">Mobile Number</p>
-                    <p className="font-mono font-bold text-gray-800 mt-0.5">{selectedOrder.customer?.mobileNumber}</p>
-                  </div>
-                  <div>
                     <p className="text-[10px] text-emerald-700 font-bold uppercase font-grotesk">WhatsApp Number</p>
                     <p className="font-mono font-bold text-emerald-800 mt-0.5">
                       {selectedOrder.customer?.whatsappNumber || selectedOrder.customer?.mobileNumber}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-gray-500 font-bold uppercase font-grotesk">Alternate Mobile</p>
+                    <p className="font-mono font-bold text-gray-800 mt-0.5">
+                      {selectedOrder.customer?.altPhone ||
+                        (selectedOrder.customer?.mobileNumber &&
+                        selectedOrder.customer?.whatsappNumber &&
+                        selectedOrder.customer.mobileNumber !== selectedOrder.customer.whatsappNumber
+                          ? selectedOrder.customer.mobileNumber
+                          : "—")}
                     </p>
                   </div>
                   <div className="col-span-2 pt-2 border-t border-yellow-500/10">
