@@ -8,6 +8,24 @@ import WhatsAppBulkImportModal from "./WhatsAppBulkImportModal";
 import { openInvoice, openBatchInvoices } from "../../services/invoiceGenerator";
 import { openShippingLabels } from "../../services/shippingLabelGenerator";
 
+const DEFAULT_WHATSAPP_ITEMS = [
+  { key: "default:100ml", label: "100 ml", name: "Kala Agalya Herbal Oil", size: "100ml", fallbackPrice: 199 },
+  { key: "default:200ml", label: "200 ml", name: "Kala Agalya Herbal Oil", size: "200ml", fallbackPrice: 349 },
+  { key: "default:500ml", label: "500 ml", name: "Kala Agalya Herbal Oil", size: "500ml", fallbackPrice: 799 },
+  { key: "default:shikakai", label: "shikakai", name: "Shikakai Powder", size: "1 pac", fallbackPrice: 0 },
+  { key: "default:massager", label: "Massager", name: "Neem Massager", size: "1 pic", fallbackPrice: 0 },
+  { key: "default:comb", label: "Comb", name: "Neem Wood Comb", size: "1 pic", fallbackPrice: 0 }
+];
+
+const isDefaultStoreProduct = (product) => {
+  const n = String(product?.name || "").toLowerCase();
+  const isOfferOrCombo = /offer|combo|special|festival|gift|pack\s*of/i.test(n);
+  if (isOfferOrCombo) return false;
+  if (/shikakai|massager|comb/i.test(n)) return true;
+  if (/hair\s*oil|herbal\s*oil/i.test(n)) return true;
+  return false;
+};
+
 export default function AdminWhatsAppOrders() {
   const [orders, setOrders] = useState([]);
   const [productsList, setProductsList] = useState([]);
@@ -199,6 +217,70 @@ export default function AdminWhatsAppOrders() {
     });
   }, [viewTab, activeOrders, returnedOrders, statusFilter, printFilter, invoiceFilter, searchQuery]);
 
+  const resolveDefaultItemOption = (defaultOpt) => {
+    const normTarget = defaultOpt.size.replace(/\s+/g, "").toLowerCase();
+    if (defaultOpt.key.endsWith("ml")) {
+      for (const p of productsList) {
+        if (!isDefaultStoreProduct(p)) continue;
+        const matchedSize = (p.sizes || []).find(
+          (s) => String(s.size || "").replace(/\s+/g, "").toLowerCase() === normTarget
+        );
+        if (matchedSize) {
+          const price = matchedSize.offerPrice || matchedSize.price || defaultOpt.fallbackPrice;
+          return {
+            dropdownKey: defaultOpt.key,
+            productId: p._id,
+            name: p.name || defaultOpt.name,
+            size: matchedSize.size || defaultOpt.size,
+            price
+          };
+        }
+      }
+    } else {
+      const keyword = defaultOpt.key.split(":")[1];
+      const matchedProd = productsList.find((p) =>
+        String(p.name || "").toLowerCase().includes(keyword) && isDefaultStoreProduct(p)
+      );
+      if (matchedProd) {
+        const s = matchedProd.sizes?.[0];
+        const price = s?.offerPrice || s?.price || defaultOpt.fallbackPrice;
+        return {
+          dropdownKey: defaultOpt.key,
+          productId: matchedProd._id,
+          name: matchedProd.name || defaultOpt.name,
+          size: s?.size || defaultOpt.size,
+          price
+        };
+      }
+    }
+    return {
+      dropdownKey: defaultOpt.key,
+      productId: "",
+      name: defaultOpt.name,
+      size: defaultOpt.size,
+      price: defaultOpt.fallbackPrice
+    };
+  };
+
+  // Non-default / offer products from DB (stays visible even if deactivated; removed only when deleted)
+  const extraOfferProducts = productsList.filter((p) => !isDefaultStoreProduct(p));
+
+  const inferItemDropdownKey = (item) => {
+    if (item?.dropdownKey) return item.dropdownKey;
+    const itemName = String(item?.name || "").toLowerCase();
+    const itemSize = String(item?.size || "").replace(/\s+/g, "").toLowerCase();
+    if (item?.productId && extraOfferProducts.some((p) => p._id === item.productId)) {
+      return item.productId;
+    }
+    if (itemSize === "100ml" || itemName === "100ml" || itemName === "100 ml") return "default:100ml";
+    if (itemSize === "200ml" || itemName === "200ml" || itemName === "200 ml") return "default:200ml";
+    if (itemSize === "500ml" || itemName === "500ml" || itemName === "500 ml") return "default:500ml";
+    if (itemName.includes("shikakai")) return "default:shikakai";
+    if (itemName.includes("massager")) return "default:massager";
+    if (itemName.includes("comb")) return "default:comb";
+    return item?.productId || "";
+  };
+
   // Open Create Order Modal
   const handleOpenCreateModal = () => {
     setModalMode("create");
@@ -206,9 +288,7 @@ export default function AdminWhatsAppOrders() {
     const year = new Date().getFullYear();
     const suggestedInv = `KAH-WA-${year}-${Math.floor(100000 + Math.random() * 900000)}`;
 
-    const firstProduct = productsList[0];
-    const firstSize = firstProduct?.sizes?.[0];
-    const initialPrice = firstSize?.offerPrice || firstSize?.price || 0;
+    const starter = resolveDefaultItemOption(DEFAULT_WHATSAPP_ITEMS[0]);
 
     setFormData({
       customerName: "",
@@ -231,12 +311,9 @@ export default function AdminWhatsAppOrders() {
       orderDate: new Date().toISOString().slice(0, 10),
       items: [
         {
-          productId: firstProduct?._id || "",
-          name: firstProduct?.name || "Herbal Hair Oil",
-          size: firstSize?.size || "200ml",
-          price: initialPrice,
+          ...starter,
           quantity: 1,
-          total: initialPrice
+          total: starter.price
         }
       ]
     });
@@ -304,16 +381,29 @@ export default function AdminWhatsAppOrders() {
   };
 
   // Dynamic Product Selection handler in Add/Edit modal
-  const handleProductSelect = (index, productId) => {
+  const handleProductSelect = (index, selectedValue) => {
     const updatedItems = [...formData.items];
-    const product = productsList.find((p) => p._id === productId);
+    const qty = updatedItems[index].quantity || 1;
 
+    const defaultOpt = DEFAULT_WHATSAPP_ITEMS.find((d) => d.key === selectedValue);
+    if (defaultOpt) {
+      const resolved = resolveDefaultItemOption(defaultOpt);
+      updatedItems[index] = {
+        ...resolved,
+        quantity: qty,
+        total: resolved.price * qty
+      };
+      setFormData({ ...formData, items: updatedItems });
+      return;
+    }
+
+    const product = productsList.find((p) => p._id === selectedValue);
     if (product) {
       const defaultSize = product.sizes?.[0];
       const price = defaultSize?.offerPrice || defaultSize?.price || 0;
-      const qty = updatedItems[index].quantity || 1;
 
       updatedItems[index] = {
+        dropdownKey: product._id,
         productId: product._id,
         name: product.name,
         size: defaultSize?.size || "Standard",
@@ -324,6 +414,7 @@ export default function AdminWhatsAppOrders() {
     } else {
       updatedItems[index] = {
         ...updatedItems[index],
+        dropdownKey: "",
         productId: "",
         name: "Custom Herbal Item"
       };
@@ -373,21 +464,16 @@ export default function AdminWhatsAppOrders() {
 
   // Add Item Row
   const handleAddItemRow = () => {
-    const firstProduct = productsList[0];
-    const firstSize = firstProduct?.sizes?.[0];
-    const price = firstSize?.offerPrice || firstSize?.price || 0;
+    const starter = resolveDefaultItemOption(DEFAULT_WHATSAPP_ITEMS[0]);
 
     setFormData({
       ...formData,
       items: [
         ...formData.items,
         {
-          productId: firstProduct?._id || "",
-          name: firstProduct?.name || "Herbal Care Product",
-          size: firstSize?.size || "Standard",
-          price,
+          ...starter,
           quantity: 1,
-          total: price
+          total: starter.price
         }
       ]
     });
@@ -1966,16 +2052,27 @@ export default function AdminWhatsAppOrders() {
                               Product Name
                             </label>
                             <select
-                              value={item.productId || ""}
+                              value={inferItemDropdownKey(item)}
                               onChange={(e) => handleProductSelect(index, e.target.value)}
                               className="w-full px-2.5 py-1.5 text-xs bg-[#FDFBF7] border border-yellow-500/20 rounded-lg focus:outline-none focus:border-yellow-500 font-medium"
                             >
-                              <option value="">-- Choose Store Product or Custom --</option>
-                              {productsList.map((p) => (
-                                <option key={p._id} value={p._id}>
-                                  {p.name}
-                                </option>
-                              ))}
+                              <option value="">-- Custom Item --</option>
+                              <optgroup label="Default Items">
+                                {DEFAULT_WHATSAPP_ITEMS.map((d) => (
+                                  <option key={d.key} value={d.key}>
+                                    {d.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {extraOfferProducts.length > 0 && (
+                                <optgroup label="Offer / Store Products">
+                                  {extraOfferProducts.map((p) => (
+                                    <option key={p._id} value={p._id}>
+                                      {p.name}{p.isActive === false ? " (Deactivated)" : ""}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
                             </select>
                             {/* If custom or selected, editable name */}
                             <input

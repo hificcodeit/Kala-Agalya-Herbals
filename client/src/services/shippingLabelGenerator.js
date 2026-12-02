@@ -15,18 +15,18 @@ function cleanPhone(phone) {
 }
 
 /**
- * Normalize unit text ("piece"/"pcs" -> "pic", "pack"/"pkt" -> "pac")
+ * Normalize unit text ("piece"/"pcs" -> "pic", "pack"/"packet"/"pkt" -> "pac")
  */
 function normalizeUnitLabel(rawUnit) {
   const u = String(rawUnit || "").trim().toLowerCase();
   if (/^(piece|pieces|pcs|pic|pes)$/.test(u)) return "pic";
-  if (/^(pack|packs|pac|pkt|pouch|pouches)$/.test(u)) return "pac";
+  if (/^(pack|packs|pac|packet|packets|pkt|pouch|pouches)$/.test(u)) return "pac";
   return u;
 }
 
 /**
  * Format items into clear shipping label summary:
- * - Hair oil volume packs (100ml, 200ml, 500ml, 1L): "500ML 1"
+ * - Hair oil volume packs (100ml, 200ml, 500ml, 1L): "500ML 1", "100ML (2 pic)"
  * - Unit-based products (Neem Massager, Neem Wood Comb, Shikakai Powder):
  *   "Neem Massager 1 pic, Neem Wood Comb 1 pic, Shikakai Powder 1 pac"
  */
@@ -40,18 +40,28 @@ function formatItemSummary(items) {
       const qty = Math.max(1, Number(item.quantity) || 1);
 
       const isStandard = !rawSize || rawSize.toLowerCase() === "standard";
-      const unitMatch = rawSize.match(/^(\d+(?:\.\d+)?)\s*(piece|pieces|pcs|pic|pes|pack|packs|pac|pkt|pouch|pouches)$/i)
-        || rawSize.match(/^(piece|pieces|pcs|pic|pes|pack|packs|pac|pkt|pouch|pouches)$/i);
+      const unitMatch = rawSize.match(/^(\d+(?:\.\d+)?)\s*(piece|pieces|pcs|pic|pes|pack|packs|pac|packet|packets|pkt|pouch|pouches)$/i)
+        || rawSize.match(/^(piece|pieces|pcs|pic|pes|pack|packs|pac|packet|packets|pkt|pouch|pouches)$/i);
 
       // Volume/weight hair oil bottles (e.g. "500ml", "200ml", "100ml", "1l")
       const isVolumeOnly = /^\d+(?:\.\d+)?\s*(ml|l)$/i.test(rawSize);
-      const isHairOil = !name || /hair\s*oil|herbal\s*oil|oil$/i.test(name);
+      const isVolumeName = /^\d+(?:\.\d+)?\s*(ml|l)$/i.test(name);
+      const isHairOil = !name || isVolumeName || /hair\s*oil|herbal\s*oil|oil$/i.test(name);
+
+      // Handle sizes like "100ml (2pes)" or "100ml (2 pcs)" without duplicating name
+      const volWithPackMatch = rawSize.match(/^(\d+(?:\.\d+)?\s*(?:ml|l))\s*\((\d+)\s*(piece|pieces|pcs|pic|pes|pack|packs|pac|packet|packets)\)$/i);
+      if (volWithPackMatch) {
+        const vol = volWithPackMatch[1].replace(/\s+/g, "").toUpperCase();
+        const count = Number(volWithPackMatch[2]) * qty;
+        const unitWord = normalizeUnitLabel(volWithPackMatch[3]);
+        return `${vol} ${count} ${unitWord}`;
+      }
 
       if (isVolumeOnly && isHairOil) {
         return `${rawSize.replace(/\s+/g, "").toUpperCase()} ${qty}`;
       }
 
-      // Unit-based items: "1 piece" -> "pic", "1 pack" -> "pac"
+      // Unit-based items: "1 piece" -> "pic", "1 pack"/"1 packet" -> "pac"
       if (unitMatch) {
         const hasCount = unitMatch.length === 3 && /^\d/.test(unitMatch[1]);
         const unitCount = hasCount ? Number(unitMatch[1]) : 1;
@@ -60,9 +70,9 @@ function formatItemSummary(items) {
         return name ? `${name} ${totalUnits} ${unitWord}` : `${totalUnits} ${unitWord}`;
       }
 
-      // Weight/other size on non-oil product (e.g. "Shikakai Powder 100g 1")
+      // Weight/other size on non-oil product (avoid repeating if name already equals rawSize)
       if (!isStandard) {
-        if (name && !isHairOil) {
+        if (name && !isHairOil && name.toLowerCase() !== rawSize.toLowerCase()) {
           return `${name} ${rawSize} ${qty}`;
         }
         return `${rawSize.toUpperCase()} ${qty}`;
