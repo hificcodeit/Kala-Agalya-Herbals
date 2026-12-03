@@ -43,14 +43,44 @@ function sanitizePhone(phone) {
   return cleaned;
 }
 
-// 1. Get all WhatsApp Orders with filters, search, and dashboard summary
+// 1. Get all WhatsApp Orders with server-side pagination, filters, search, and dashboard summary
 exports.getAllWhatsAppOrders = async (req, res) => {
   try {
-    const { status, search, startDate, endDate } = req.query;
-    const query = {};
+    const {
+      status,
+      search,
+      startDate,
+      endDate,
+      viewTab,
+      printFilter,
+      invoiceFilter,
+      page: rawPage,
+      limit: rawLimit,
+      exportAll
+    } = req.query;
+
+    const conditions = [];
+
+    if (viewTab === "returns") {
+      conditions.push({ orderStatus: "Returned" });
+    } else if (viewTab === "active") {
+      conditions.push({ orderStatus: { $ne: "Returned" } });
+    }
 
     if (status && status !== "all") {
-      query.orderStatus = status;
+      conditions.push({ orderStatus: status });
+    }
+
+    if (printFilter === "printed") {
+      conditions.push({ isPrinted: true });
+    } else if (printFilter === "unprinted") {
+      conditions.push({ isPrinted: { $ne: true } });
+    }
+
+    if (invoiceFilter === "sent") {
+      conditions.push({ invoiceSent: true });
+    } else if (invoiceFilter === "pending") {
+      conditions.push({ invoiceSent: { $ne: true } });
     }
 
     if (startDate && endDate) {
@@ -58,110 +88,110 @@ exports.getAllWhatsAppOrders = async (req, res) => {
       start.setHours(0, 0, 0, 0);
       const end = new Date(endDate);
       end.setHours(23, 59, 59, 999);
-      query.orderDate = { $gte: start, $lte: end };
+      conditions.push({ orderDate: { $gte: start, $lte: end } });
     }
 
-    let orders = await WhatsAppOrder.find(query).sort({ orderDate: -1, createdAt: -1 }).lean();
-
-    // In-memory multi-field search for instant fuzzy matching
     if (search && search.trim()) {
-      const q = search.toLowerCase().trim();
-      orders = orders.filter((o) => {
-        const name = o.customer?.name?.toLowerCase() || "";
-        const mobile = o.customer?.mobileNumber || "";
-        const wa = o.customer?.whatsappNumber || "";
-        const alt = o.customer?.altPhone || "";
-        const addr = o.customer?.address?.fullAddress?.toLowerCase() || "";
-        const oId = o.orderId?.toLowerCase() || "";
-        const inv = o.invoiceNumber?.toLowerCase() || "";
-        const itemsStr = (o.items || []).map((i) => i.name.toLowerCase()).join(" ");
-
-        return (
-          name.includes(q) ||
-          mobile.includes(q) ||
-          wa.includes(q) ||
-          alt.includes(q) ||
-          addr.includes(q) ||
-          oId.includes(q) ||
-          inv.includes(q) ||
-          itemsStr.includes(q)
-        );
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
+      conditions.push({
+        $or: [
+          { orderId: regex },
+          { invoiceNumber: regex },
+          { "customer.name": regex },
+          { "customer.mobileNumber": regex },
+          { "customer.whatsappNumber": regex },
+          { "customer.altPhone": regex },
+          { "customer.address.fullAddress": regex },
+          { "items.name": regex }
+        ]
       });
     }
 
-    // Compute stats without scanning the full collection twice when unfiltered
-    const isUnfiltered = !search?.trim() && (!status || status === "all") && !(startDate && endDate);
-    let stats;
-    if (isUnfiltered) {
-      stats = {
-        totalOrders: orders.length,
-        totalRevenue: orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
-        pendingOrders: orders.filter((o) => o.orderStatus === "Pending").length,
-        deliveredOrders: orders.filter((o) => o.orderStatus === "Delivered").length,
-        shippedOrders: orders.filter((o) => o.orderStatus === "Shipped").length,
-        returnedOrders: orders.filter((o) => o.orderStatus === "Returned").length,
-        unprintedOrders: orders.filter((o) => !o.isPrinted && o.orderStatus !== "Cancelled" && o.orderStatus !== "Returned").length,
-        unsentInvoices: orders.filter((o) => !o.invoiceSent && o.orderStatus !== "Cancelled").length
-      };
-    } else {
-      const [agg] = await WhatsAppOrder.aggregate([
-        {
-          $group: {
-            _id: null,
-            totalOrders: { $sum: 1 },
-            totalRevenue: { $sum: { $ifNull: ["$totalAmount", 0] } },
-            pendingOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Pending"] }, 1, 0] } },
-            deliveredOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Delivered"] }, 1, 0] } },
-            shippedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Shipped"] }, 1, 0] } },
-            returnedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Returned"] }, 1, 0] } },
-            unprintedOrders: {
-              $sum: {
-                $cond: [
-                  {
-                    $and: [
-                      { $ne: ["$isPrinted", true] },
-                      { $ne: ["$orderStatus", "Cancelled"] },
-                      { $ne: ["$orderStatus", "Returned"] }
-                    ]
-                  },
-                  1,
-                  0
-                ]
-              }
-            },
-            unsentInvoices: {
-              $sum: {
-                $cond: [
-                  {
-                    $and: [
-                      { $ne: ["$invoiceSent", true] },
-                      { $ne: ["$orderStatus", "Cancelled"] }
-                    ]
-                  },
-                  1,
-                  0
-                ]
-              }
+    const finalQuery = conditions.length > 0 ? { $and: conditions } : {};
+    const usePagination = exportAll !== "true" && (rawPage !== undefined || rawLimit !== undefined);
+    const page = Math.max(1, parseInt(rawPage, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(rawLimit, 10) || 25));
+
+    const statsAggPromise = WhatsAppOrder.aggregate([
+      {
+        $group: {
+          _id: null,
+          totalOrders: { $sum: 1 },
+          totalRevenue: { $sum: { $ifNull: ["$totalAmount", 0] } },
+          pendingOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Pending"] }, 1, 0] } },
+          deliveredOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Delivered"] }, 1, 0] } },
+          shippedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Shipped"] }, 1, 0] } },
+          returnedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Returned"] }, 1, 0] } },
+          unprintedOrders: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ["$isPrinted", true] },
+                    { $ne: ["$orderStatus", "Cancelled"] },
+                    { $ne: ["$orderStatus", "Returned"] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          },
+          unsentInvoices: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ["$invoiceSent", true] },
+                    { $ne: ["$orderStatus", "Cancelled"] }
+                  ]
+                },
+                1,
+                0
+              ]
             }
           }
         }
-      ]);
-      stats = agg || {
-        totalOrders: 0,
-        totalRevenue: 0,
-        pendingOrders: 0,
-        deliveredOrders: 0,
-        shippedOrders: 0,
-        returnedOrders: 0,
-        unprintedOrders: 0,
-        unsentInvoices: 0
-      };
+      }
+    ]);
+
+    const ordersQuery = WhatsAppOrder.find(finalQuery).sort({ orderDate: -1, createdAt: -1 });
+    if (usePagination) {
+      ordersQuery.skip((page - 1) * limit).limit(limit);
     }
+
+    const [orders, total, aggResult] = await Promise.all([
+      ordersQuery.lean(),
+      usePagination ? WhatsAppOrder.countDocuments(finalQuery) : Promise.resolve(null),
+      statsAggPromise
+    ]);
+
+    const stats = aggResult[0] || {
+      totalOrders: 0,
+      totalRevenue: 0,
+      pendingOrders: 0,
+      deliveredOrders: 0,
+      shippedOrders: 0,
+      returnedOrders: 0,
+      unprintedOrders: 0,
+      unsentInvoices: 0
+    };
+
+    const totalCount = usePagination ? total : orders.length;
 
     res.json({
       success: true,
-      count: orders.length,
+      count: totalCount,
       orders,
+      pagination: usePagination
+        ? {
+            page,
+            limit,
+            total: totalCount,
+            totalPages: Math.max(1, Math.ceil(totalCount / limit))
+          }
+        : undefined,
       stats
     });
   } catch (error) {

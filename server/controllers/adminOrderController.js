@@ -1,11 +1,119 @@
 const Order = require("../models/Order");
 const Product = require("../models/Product");
 
-// Get all orders
+// Get all orders (supports server-side pagination, status filter, search, and tab counts)
 exports.getAllOrders = async (req, res) => {
   try {
-    const orders = await Order.find().sort({ createdAt: -1 }).lean();
-    res.json({ success: true, orders });
+    const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+    if (!hasPagination) {
+      const orders = await Order.find().sort({ createdAt: -1 }).lean();
+      return res.json({ success: true, orders });
+    }
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const status = String(req.query.status || "all").trim();
+    const search = String(req.query.search || "").trim();
+
+    const conditions = [];
+    if (status === "PAID") {
+      conditions.push({ paymentStatus: "PAID" });
+    } else if (status === "Pending") {
+      conditions.push({
+        $or: [
+          { paymentStatus: "PENDING" },
+          { orderStatus: "Pending", paymentStatus: { $ne: "PAID" } }
+        ]
+      });
+    } else if (status !== "all") {
+      conditions.push({ orderStatus: status });
+    }
+
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
+      conditions.push({
+        $or: [
+          { orderId: regex },
+          { paymentId: regex },
+          { orderStatus: regex },
+          { paymentStatus: regex },
+          { "customer.name": regex },
+          { "customer.email": regex },
+          { "customer.phone": regex },
+          { "customer.altPhone": regex },
+          { "customer.address.district": regex },
+          { "customer.address.state": regex },
+          { "customer.address.pincode": regex },
+          { "items.name": regex }
+        ]
+      });
+    }
+
+    const finalQuery = conditions.length > 0 ? { $and: conditions } : {};
+
+    const [orders, total, countAgg] = await Promise.all([
+      Order.find(finalQuery)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Order.countDocuments(finalQuery),
+      Order.aggregate([
+        {
+          $group: {
+            _id: null,
+            all: { $sum: 1 },
+            PAID: { $sum: { $cond: [{ $eq: ["$paymentStatus", "PAID"] }, 1, 0] } },
+            Pending: {
+              $sum: {
+                $cond: [
+                  {
+                    $or: [
+                      { $eq: ["$paymentStatus", "PENDING"] },
+                      {
+                        $and: [
+                          { $eq: ["$orderStatus", "Pending"] },
+                          { $ne: ["$paymentStatus", "PAID"] }
+                        ]
+                      }
+                    ]
+                  },
+                  1,
+                  0
+                ]
+              }
+            },
+            Packed: { $sum: { $cond: [{ $eq: ["$orderStatus", "Packed"] }, 1, 0] } },
+            Shipped: { $sum: { $cond: [{ $eq: ["$orderStatus", "Shipped"] }, 1, 0] } },
+            Delivered: { $sum: { $cond: [{ $eq: ["$orderStatus", "Delivered"] }, 1, 0] } },
+            Returned: { $sum: { $cond: [{ $eq: ["$orderStatus", "Returned"] }, 1, 0] } }
+          }
+        }
+      ])
+    ]);
+
+    const counts = countAgg[0] || {
+      all: 0,
+      PAID: 0,
+      Pending: 0,
+      Packed: 0,
+      Shipped: 0,
+      Delivered: 0,
+      Returned: 0
+    };
+
+    res.json({
+      success: true,
+      orders,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      },
+      counts
+    });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }

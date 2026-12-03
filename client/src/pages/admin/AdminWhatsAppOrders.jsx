@@ -67,6 +67,15 @@ export default function AdminWhatsAppOrders() {
   const [invoiceFilter, setInvoiceFilter] = useState("all"); // "all" | "sent" | "pending"
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const applyOrdersUpdate = useCallback((updater) => {
     setOrders((prev) => {
@@ -125,8 +134,8 @@ export default function AdminWhatsAppOrders() {
   const navigate = useNavigate();
   const { addToast } = useToast();
 
-  // 1. Fetch WhatsApp Orders from API
-  const fetchOrders = useCallback(async () => {
+  // 1. Fetch WhatsApp Orders from API (Server-side paginated)
+  const fetchOrders = useCallback(async (signal) => {
     try {
       setLoading(true);
       const token = localStorage.getItem("adminToken");
@@ -135,23 +144,39 @@ export default function AdminWhatsAppOrders() {
         return;
       }
 
-      const res = await fetch(`${API_URL}/admin/whatsapp-orders`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const params = new URLSearchParams({
+        page: String(currentPage),
+        limit: String(PAGE_SIZE),
+        viewTab,
+        status: viewTab === "active" ? statusFilter : "all",
+        printFilter,
+        invoiceFilter,
+        ...(debouncedSearch ? { search: debouncedSearch } : {})
+      });
+
+      const res = await fetch(`${API_URL}/admin/whatsapp-orders?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal
       });
       const data = await res.json();
       if (data.success) {
         setOrders(data.orders || []);
+        if (data.pagination) setPagination(data.pagination);
         if (data.stats) setStats(data.stats);
       } else {
         addToast(data.message || "Failed to load WhatsApp orders", "error");
       }
     } catch (err) {
-      console.error("Error loading WhatsApp orders:", err);
-      addToast("Network error loading WhatsApp orders", "error");
+      if (err.name !== "AbortError") {
+        console.error("Error loading WhatsApp orders:", err);
+        addToast("Network error loading WhatsApp orders", "error");
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [navigate, addToast]);
+  }, [navigate, addToast, currentPage, viewTab, statusFilter, printFilter, invoiceFilter, debouncedSearch]);
 
   // 2. Fetch active store products for item dropdowns
   const fetchProducts = useCallback(async () => {
@@ -167,9 +192,14 @@ export default function AdminWhatsAppOrders() {
   }, []);
 
   useEffect(() => {
-    fetchOrders();
     fetchProducts();
-  }, [fetchOrders, fetchProducts]);
+  }, [fetchProducts]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchOrders(controller.signal);
+    return () => controller.abort();
+  }, [fetchOrders]);
 
   // Global click listener to dismiss any open Actions dropdown menu
   useEffect(() => {
@@ -244,14 +274,11 @@ export default function AdminWhatsAppOrders() {
   // Reset to page 1 when filters/search/tab change
   useEffect(() => {
     setCurrentPage(1);
-  }, [viewTab, statusFilter, printFilter, invoiceFilter, searchQuery]);
+  }, [viewTab, statusFilter, printFilter, invoiceFilter, debouncedSearch]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
+  const totalPages = pagination.totalPages || 1;
   const safePage = Math.min(currentPage, totalPages);
-  const paginatedOrders = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return filteredOrders.slice(start, start + PAGE_SIZE);
-  }, [filteredOrders, safePage]);
+  const paginatedOrders = filteredOrders;
 
   const resolveDefaultItemOption = (defaultOpt) => {
     const normTarget = defaultOpt.size.replace(/\s+/g, "").toLowerCase();
@@ -1942,14 +1969,14 @@ export default function AdminWhatsAppOrders() {
               </table>
 
               {/* Pagination Controls */}
-              {filteredOrders.length > PAGE_SIZE && (
+              {pagination.total > PAGE_SIZE && (
                 <div className="px-4 py-3 bg-[#FDFBF7] border-t border-yellow-500/15 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <span className="text-[#6C685F] font-inter">
                     Showing{" "}
                     <strong className="text-[#1C1A16]">
-                      {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredOrders.length)}
+                      {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, pagination.total)}
                     </strong>{" "}
-                    of <strong className="text-[#1C1A16]">{filteredOrders.length}</strong> orders
+                    of <strong className="text-[#1C1A16]">{pagination.total}</strong> orders
                   </span>
                   <div className="flex items-center gap-2">
                     <button
