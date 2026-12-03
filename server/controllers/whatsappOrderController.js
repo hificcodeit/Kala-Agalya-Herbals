@@ -61,7 +61,7 @@ exports.getAllWhatsAppOrders = async (req, res) => {
       query.orderDate = { $gte: start, $lte: end };
     }
 
-    let orders = await WhatsAppOrder.find(query).sort({ orderDate: -1, createdAt: -1 });
+    let orders = await WhatsAppOrder.find(query).sort({ orderDate: -1, createdAt: -1 }).lean();
 
     // In-memory multi-field search for instant fuzzy matching
     if (search && search.trim()) {
@@ -89,18 +89,74 @@ exports.getAllWhatsAppOrders = async (req, res) => {
       });
     }
 
-    // Compute stats
-    const allOrders = await WhatsAppOrder.find();
-    const stats = {
-      totalOrders: allOrders.length,
-      totalRevenue: allOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
-      pendingOrders: allOrders.filter((o) => o.orderStatus === "Pending").length,
-      deliveredOrders: allOrders.filter((o) => o.orderStatus === "Delivered").length,
-      shippedOrders: allOrders.filter((o) => o.orderStatus === "Shipped").length,
-      returnedOrders: allOrders.filter((o) => o.orderStatus === "Returned").length,
-      unprintedOrders: allOrders.filter((o) => !o.isPrinted && o.orderStatus !== "Cancelled" && o.orderStatus !== "Returned").length,
-      unsentInvoices: allOrders.filter((o) => !o.invoiceSent && o.orderStatus !== "Cancelled").length
-    };
+    // Compute stats without scanning the full collection twice when unfiltered
+    const isUnfiltered = !search?.trim() && (!status || status === "all") && !(startDate && endDate);
+    let stats;
+    if (isUnfiltered) {
+      stats = {
+        totalOrders: orders.length,
+        totalRevenue: orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
+        pendingOrders: orders.filter((o) => o.orderStatus === "Pending").length,
+        deliveredOrders: orders.filter((o) => o.orderStatus === "Delivered").length,
+        shippedOrders: orders.filter((o) => o.orderStatus === "Shipped").length,
+        returnedOrders: orders.filter((o) => o.orderStatus === "Returned").length,
+        unprintedOrders: orders.filter((o) => !o.isPrinted && o.orderStatus !== "Cancelled" && o.orderStatus !== "Returned").length,
+        unsentInvoices: orders.filter((o) => !o.invoiceSent && o.orderStatus !== "Cancelled").length
+      };
+    } else {
+      const [agg] = await WhatsAppOrder.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            totalRevenue: { $sum: { $ifNull: ["$totalAmount", 0] } },
+            pendingOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Pending"] }, 1, 0] } },
+            deliveredOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Delivered"] }, 1, 0] } },
+            shippedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Shipped"] }, 1, 0] } },
+            returnedOrders: { $sum: { $cond: [{ $eq: ["$orderStatus", "Returned"] }, 1, 0] } },
+            unprintedOrders: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ["$isPrinted", true] },
+                      { $ne: ["$orderStatus", "Cancelled"] },
+                      { $ne: ["$orderStatus", "Returned"] }
+                    ]
+                  },
+                  1,
+                  0
+                ]
+              }
+            },
+            unsentInvoices: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ["$invoiceSent", true] },
+                      { $ne: ["$orderStatus", "Cancelled"] }
+                    ]
+                  },
+                  1,
+                  0
+                ]
+              }
+            }
+          }
+        }
+      ]);
+      stats = agg || {
+        totalOrders: 0,
+        totalRevenue: 0,
+        pendingOrders: 0,
+        deliveredOrders: 0,
+        shippedOrders: 0,
+        returnedOrders: 0,
+        unprintedOrders: 0,
+        unsentInvoices: 0
+      };
+    }
 
     res.json({
       success: true,

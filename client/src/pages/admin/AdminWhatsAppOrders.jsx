@@ -26,6 +26,19 @@ const isDefaultStoreProduct = (product) => {
   return false;
 };
 
+const PAGE_SIZE = 25;
+
+const computeOrderStats = (list) => ({
+  totalOrders: list.length,
+  totalRevenue: list.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
+  pendingOrders: list.filter((o) => o.orderStatus === "Pending").length,
+  deliveredOrders: list.filter((o) => o.orderStatus === "Delivered").length,
+  shippedOrders: list.filter((o) => o.orderStatus === "Shipped").length,
+  returnedOrders: list.filter((o) => o.orderStatus === "Returned").length,
+  unprintedOrders: list.filter((o) => !o.isPrinted && o.orderStatus !== "Cancelled" && o.orderStatus !== "Returned").length,
+  unsentInvoices: list.filter((o) => !o.invoiceSent && o.orderStatus !== "Cancelled").length
+});
+
 export default function AdminWhatsAppOrders() {
   const [orders, setOrders] = useState([]);
   const [productsList, setProductsList] = useState([]);
@@ -53,6 +66,15 @@ export default function AdminWhatsAppOrders() {
   const [printFilter, setPrintFilter] = useState("all"); // "all" | "unprinted" | "printed"
   const [invoiceFilter, setInvoiceFilter] = useState("all"); // "all" | "sent" | "pending"
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const applyOrdersUpdate = useCallback((updater) => {
+    setOrders((prev) => {
+      const next = updater(prev);
+      setStats(computeOrderStats(next));
+      return next;
+    });
+  }, []);
 
   // Return modal state
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
@@ -200,6 +222,7 @@ export default function AdminWhatsAppOrders() {
       const name = o.customer?.name?.toLowerCase() || "";
       const mob = o.customer?.mobileNumber || "";
       const wa = o.customer?.whatsappNumber || "";
+      const alt = o.customer?.altPhone || "";
       const addr = (o.customer?.address?.fullAddress || "").toLowerCase();
       const oId = (o.orderId || "").toLowerCase();
       const inv = (o.invoiceNumber || "").toLowerCase();
@@ -209,6 +232,7 @@ export default function AdminWhatsAppOrders() {
         name.includes(q) ||
         mob.includes(q) ||
         wa.includes(q) ||
+        alt.includes(q) ||
         addr.includes(q) ||
         oId.includes(q) ||
         inv.includes(q) ||
@@ -216,6 +240,18 @@ export default function AdminWhatsAppOrders() {
       );
     });
   }, [viewTab, activeOrders, returnedOrders, statusFilter, printFilter, invoiceFilter, searchQuery]);
+
+  // Reset to page 1 when filters/search/tab change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [viewTab, statusFilter, printFilter, invoiceFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedOrders = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredOrders.slice(start, start + PAGE_SIZE);
+  }, [filteredOrders, safePage]);
 
   const resolveDefaultItemOption = (defaultOpt) => {
     const normTarget = defaultOpt.size.replace(/\s+/g, "").toLowerCase();
@@ -263,7 +299,10 @@ export default function AdminWhatsAppOrders() {
   };
 
   // Non-default / offer products from DB (stays visible even if deactivated; removed only when deleted)
-  const extraOfferProducts = productsList.filter((p) => !isDefaultStoreProduct(p));
+  const extraOfferProducts = useMemo(
+    () => productsList.filter((p) => !isDefaultStoreProduct(p)),
+    [productsList]
+  );
 
   const inferItemDropdownKey = (item) => {
     if (item?.dropdownKey) return item.dropdownKey;
@@ -581,7 +620,15 @@ export default function AdminWhatsAppOrders() {
           "success"
         );
         setIsAddEditModalOpen(false);
-        fetchOrders();
+        if (data.order) {
+          applyOrdersUpdate((prev) =>
+            modalMode === "create"
+              ? [data.order, ...prev]
+              : prev.map((o) => (o._id === data.order._id ? data.order : o))
+          );
+        } else {
+          fetchOrders();
+        }
       } else {
         addToast(data.message || "Failed to save order", "error");
       }
@@ -604,10 +651,12 @@ export default function AdminWhatsAppOrders() {
       });
       const data = await res.json();
       if (data.success) {
+        const deletedId = selectedOrder._id;
         addToast("Order deleted successfully", "success");
         setIsDeleteModalOpen(false);
         setSelectedOrder(null);
-        fetchOrders();
+        setSelectedOrderIds((prev) => prev.filter((id) => id !== deletedId));
+        applyOrdersUpdate((prev) => prev.filter((o) => o._id !== deletedId));
       } else {
         addToast(data.message || "Failed to delete order", "error");
       }
@@ -635,10 +684,9 @@ export default function AdminWhatsAppOrders() {
       if (data.success) {
         addToast(`Order status updated to "${newStatus}"`, "success");
         setSelectedOrder((prev) => (prev ? { ...prev, orderStatus: newStatus } : null));
-        setOrders((prev) =>
-          prev.map((o) => (o._id === orderId ? { ...o, orderStatus: newStatus } : o))
+        applyOrdersUpdate((prev) =>
+          prev.map((o) => (o._id === orderId ? (data.order || { ...o, orderStatus: newStatus }) : o))
         );
-        fetchOrders();
       } else {
         addToast(data.message || "Failed to update status", "error");
       }
@@ -890,7 +938,13 @@ export default function AdminWhatsAppOrders() {
           "success"
         );
         setIsReturnModalOpen(false);
-        fetchOrders();
+        if (data.order) {
+          applyOrdersUpdate((prev) =>
+            prev.map((o) => (o._id === data.order._id ? data.order : o))
+          );
+        } else {
+          fetchOrders();
+        }
       } else {
         addToast(data.message || "Failed to update return order", "error");
       }
@@ -1521,7 +1575,7 @@ export default function AdminWhatsAppOrders() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-yellow-500/10 font-inter text-[#1C1A16]">
-                  {filteredOrders.map((order) => {
+                  {paginatedOrders.map((order) => {
                     const fullAddr =
                       order.customer?.address?.fullAddress ||
                       [
@@ -1886,6 +1940,40 @@ export default function AdminWhatsAppOrders() {
                   })}
                 </tbody>
               </table>
+
+              {/* Pagination Controls */}
+              {filteredOrders.length > PAGE_SIZE && (
+                <div className="px-4 py-3 bg-[#FDFBF7] border-t border-yellow-500/15 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="text-[#6C685F] font-inter">
+                    Showing{" "}
+                    <strong className="text-[#1C1A16]">
+                      {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredOrders.length)}
+                    </strong>{" "}
+                    of <strong className="text-[#1C1A16]">{filteredOrders.length}</strong> orders
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-yellow-500/25 font-grotesk font-bold text-[#1C1A16] hover:bg-yellow-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Previous
+                    </button>
+                    <span className="font-grotesk font-bold text-[#1C1A16] px-2">
+                      Page {safePage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-yellow-500/25 font-grotesk font-bold text-[#1C1A16] hover:bg-yellow-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="p-16 text-center text-[#6C685F]">
