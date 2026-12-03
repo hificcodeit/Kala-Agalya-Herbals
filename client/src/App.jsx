@@ -1,5 +1,5 @@
 import { BrowserRouter as Router, Routes, Route, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import Landing from "./pages/Landing";
 import Navbar from "./components/Navbar";
 import Cart from "./pages/shop/Cart";
@@ -7,14 +7,6 @@ import Checkout from "./pages/shop/Checkout";
 import Payment from "./pages/shop/Payment";
 import Success from "./pages/shop/Success";
 import ProtectedRoute from "./routes/ProtectedRoute";
-import AdminLogin from "./pages/admin/AdminLogin";
-import AdminDashboard from "./pages/admin/AdminDashboard";
-import AdminOrders from "./pages/admin/AdminOrders";
-import AdminOrderDetail from "./pages/admin/AdminOrderDetail";
-import AdminWhatsAppOrders from "./pages/admin/AdminWhatsAppOrders";
-import AdminProducts from "./pages/admin/AdminProducts";
-import AdminBanners from "./pages/admin/AdminBanners";
-import AdminReturns from "./pages/admin/AdminReturns";
 import UserLogin from "./pages/auth/UserLogin";
 import Register from "./pages/auth/Register";
 import ForgotPassword from "./pages/auth/ForgotPassword";
@@ -23,10 +15,19 @@ import MyOrders from "./pages/user/MyOrders";
 import ResetPassword from "./pages/auth/ResetPassword";
 import AuthRoute from "./routes/AuthRoute";
 import AdminRoute from "./routes/AdminRoute";
-import AdminReports from "./pages/admin/AdminReports";
-import AdminUsers from "./pages/admin/AdminUsers";
-import AdminReviews from "./pages/admin/AdminReviews";
-import AdminQueries from "./pages/admin/AdminQueries";
+
+const AdminLogin = lazy(() => import("./pages/admin/AdminLogin"));
+const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const AdminOrders = lazy(() => import("./pages/admin/AdminOrders"));
+const AdminOrderDetail = lazy(() => import("./pages/admin/AdminOrderDetail"));
+const AdminWhatsAppOrders = lazy(() => import("./pages/admin/AdminWhatsAppOrders"));
+const AdminProducts = lazy(() => import("./pages/admin/AdminProducts"));
+const AdminBanners = lazy(() => import("./pages/admin/AdminBanners"));
+const AdminReturns = lazy(() => import("./pages/admin/AdminReturns"));
+const AdminReports = lazy(() => import("./pages/admin/AdminReports"));
+const AdminUsers = lazy(() => import("./pages/admin/AdminUsers"));
+const AdminReviews = lazy(() => import("./pages/admin/AdminReviews"));
+const AdminQueries = lazy(() => import("./pages/admin/AdminQueries"));
 import { ToastProvider } from "./components/Alert";
 import Footer from "./components/Footer.jsx";
 import Contact from "./pages/Contact";
@@ -94,6 +95,13 @@ function Layout() {
     <>
       {(!isAdminRoute && !isAuthRoute && !isInvoiceRoute) && <Navbar />}
       <main>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#FDFBF7]">
+              <div className="w-8 h-8 border-2 border-yellow-600 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
         <Routes>
           {/* Public Pages */}
           <Route path="/invoice/:id" element={<InvoiceView />} />
@@ -168,6 +176,7 @@ function Layout() {
           <Route path="/admin/reviews" element={<AdminRoute><AdminReviews /></AdminRoute>} />
           <Route path="/admin/queries" element={<AdminRoute><AdminQueries /></AdminRoute>} />
         </Routes>
+        </Suspense>
       </main>
       {(!isAdminRoute && !isAuthRoute && !isInvoiceRoute) && <Footer />}
       {(!isAdminRoute && !isInvoiceRoute) && <ChatbotWidget />}

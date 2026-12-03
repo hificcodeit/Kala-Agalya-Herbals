@@ -178,6 +178,7 @@ const whatsappOrderSchema = new mongoose.Schema(
 
 // Compound indexes for searching and sorting
 whatsappOrderSchema.index({ orderDate: -1 });
+whatsappOrderSchema.index({ orderDate: -1, createdAt: -1 });
 whatsappOrderSchema.index({ "customer.name": "text", "customer.mobileNumber": "text", "customer.whatsappNumber": "text" });
 
 module.exports = mongoose.model("WhatsAppOrder", whatsappOrderSchema);

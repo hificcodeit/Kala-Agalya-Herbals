@@ -156,7 +156,7 @@ export default function AdminWhatsAppOrders() {
   // 2. Fetch active store products for item dropdowns
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/products`);
+      const res = await fetch(`${API_URL}/products?summary=true`);
       const data = await res.json();
       if (data.success && Array.isArray(data.products)) {
         setProductsList(data.products);

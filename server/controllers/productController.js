@@ -3,17 +3,24 @@ const sharp = require("sharp");
 const cache = require("../utils/cache");
 
 const CACHE_KEY = "all_products";
+const SUMMARY_CACHE_KEY = "all_products_summary";
 const CACHE_TTL = 300; // 5 minutes
 
-// Get all products (cached)
+// Get all products (cached; supports ?summary=true to omit base64 images)
 exports.getAllProducts = async (req, res) => {
   try {
-    const cached = cache.get(CACHE_KEY);
+    const isSummary = req.query.summary === "true";
+    const key = isSummary ? SUMMARY_CACHE_KEY : CACHE_KEY;
+    const cached = cache.get(key);
     if (cached) {
       return res.json({ success: true, products: cached });
     }
-    const products = await Product.find().sort({ createdAt: -1 }).lean();
-    cache.set(CACHE_KEY, products, CACHE_TTL);
+    const query = Product.find().sort({ createdAt: -1 });
+    if (isSummary) {
+      query.select("name category sizes isActive");
+    }
+    const products = await query.lean();
+    cache.set(key, products, CACHE_TTL);
     res.json({ success: true, products });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -86,6 +93,7 @@ exports.createProduct = async (req, res) => {
 
     // Invalidate cache so next request fetches fresh data
     cache.invalidate(CACHE_KEY);
+    cache.invalidate(SUMMARY_CACHE_KEY);
 
     res.status(201).json({ success: true, product });
   } catch (error) {
@@ -155,6 +163,7 @@ exports.updateProduct = async (req, res) => {
 
     // Invalidate cache so next request fetches fresh data
     cache.invalidate(CACHE_KEY);
+    cache.invalidate(SUMMARY_CACHE_KEY);
 
     res.json({ success: true, product });
   } catch (error) {
@@ -178,6 +187,7 @@ exports.deleteProduct = async (req, res) => {
 
     // Invalidate cache
     cache.invalidate(CACHE_KEY);
+    cache.invalidate(SUMMARY_CACHE_KEY);
 
     res.json({ success: true, message: "Product deleted successfully" });
   } catch (error) {

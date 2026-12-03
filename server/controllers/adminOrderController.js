@@ -4,7 +4,7 @@ const Product = require("../models/Product");
 // Get all orders
 exports.getAllOrders = async (req, res) => {
   try {
-    const orders = await Order.find().sort({ createdAt: -1 });
+    const orders = await Order.find().sort({ createdAt: -1 }).lean();
     res.json({ success: true, orders });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -255,14 +255,14 @@ exports.getReports = async (req, res) => {
       query.createdAt = { $gte: start, $lte: end };
     }
     
-    const orders = await Order.find(query).sort({ createdAt: -1 });
+    const orders = await Order.find(query).sort({ createdAt: -1 }).lean();
     
     // Only calculate sales & product volumes from PAID orders
     const paidOrders = orders.filter(o => o.paymentStatus === "PAID");
     const totalSales = paidOrders.reduce((sum, order) => sum + (order.totalAmount || 0), 0);
     
-    // Get all active products to ensure even 0-sale products are listed
-    const allProducts = await Product.find({ isActive: true });
+    // Get all active products (summary fields only) to ensure even 0-sale products are listed
+    const allProducts = await Product.find({ isActive: true }).select("name sizes").lean();
     
     // Get best-selling products
     const productSales = {};
@@ -315,7 +315,7 @@ exports.getReports = async (req, res) => {
 // Get all returned orders
 exports.getReturnedOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ orderStatus: "Returned" }).sort({ returnedAt: -1, updatedAt: -1, createdAt: -1 });
+    const orders = await Order.find({ orderStatus: "Returned" }).sort({ returnedAt: -1, updatedAt: -1, createdAt: -1 }).lean();
     res.json({ success: true, orders });
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
@@ -338,7 +338,7 @@ exports.getReturnReports = async (req, res) => {
       ];
     }
     
-    const orders = await Order.find(query).sort({ returnedAt: -1, updatedAt: -1, createdAt: -1 });
+    const orders = await Order.find(query).sort({ returnedAt: -1, updatedAt: -1, createdAt: -1 }).lean();
     
     const totalReturnedOrders = orders.length;
     const totalReturnedAmount = orders.reduce((sum, order) => sum + (order.totalAmount || 0), 0);

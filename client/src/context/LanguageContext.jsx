@@ -83,8 +83,13 @@ export const LanguageProvider = ({ children }) => {
     }
   }, [currentLang]);
 
-  // Dynamically load Google Translate Script safely
+  // Dynamically load Google Translate Script safely (skip on admin & invoice routes)
   useEffect(() => {
+    const pathname = window.location.pathname || "";
+    if (pathname.startsWith("/admin") || pathname.startsWith("/invoice")) {
+      return;
+    }
+
     // Define global callback
     window.googleTranslateElementInit = () => {
       if (window.google && window.google.translate) {

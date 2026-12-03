@@ -17,7 +17,7 @@ exports.submitQuery = async (req, res) => {
 // Get all queries (admin only)
 exports.getAllQueries = async (req, res) => {
   try {
-    const queries = await Query.find().sort({ createdAt: -1 });
+    const queries = await Query.find().sort({ createdAt: -1 }).lean();
     res.json({ success: true, queries });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
